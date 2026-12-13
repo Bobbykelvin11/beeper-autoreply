@@ -5,5 +5,15 @@
 		Strict-Transport-Security "max-age=31536000"
 		-Server
 	}
-	reverse_proxy web:3000
+	# SocialBot phone apps (iPhone / Android) call the worker API directly with the access key:
+	# https://$DOMAIN/bot/api/... -> worker /api/... (wrong keys are rate-limited by the worker).
+	handle_path /bot/* {
+		reverse_proxy beeper:8787 {
+			header_up -Cf-Connecting-Ip
+		}
+	}
+	# Everything else: the web control page.
+	handle {
+		reverse_proxy web:3000
+	}
 }

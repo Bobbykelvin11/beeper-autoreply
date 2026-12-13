@@ -1,5 +1,5 @@
 #!/bin/bash
-# Beeper Auto-Reply: Google Cloud Always Free e2-micro (Debian 12 or Ubuntu 22.04/24.04, x86_64).
+# SocialBot (Beeper Auto-Reply): Google Cloud Always Free e2-micro (Debian 12 or Ubuntu 22.04/24.04, x86_64).
 # Installs Docker, then runs the web UI + API + Beeper bridges + auto-reply with HTTPS (Caddy + sslip.io).
 #
 # Safe to use as a GCE startup-script (metadata key startup-script): it runs on every boot.
@@ -10,6 +10,12 @@
 #     (http://metadata.google.internal/computeMetadata/v1/instance/attributes/control-secret
 #      with header Metadata-Flavor: Google)
 #   - Or export CONTROL_SECRET before running this script
+#
+# Optional VM metadata keys (or the same names as environment variables):
+#   backup-repo        (BACKUP_GITHUB_REPO)   your PRIVATE GitHub repo for the encrypted memory backup, e.g. you/socialbot-memory
+#   backup-token       (BACKUP_GITHUB_TOKEN)  fine-grained GitHub token with Contents read/write on that repo only
+#   backup-passphrase  (BACKUP_PASSPHRASE)    encrypts the backup; defaults to your access key
+#   With backup-repo + backup-token set, a rebuilt VM restores the bot's memory by itself.
 #
 # Optional environment variables:
 #   DUCKDNS_SUBDOMAIN / DUCKDNS_TOKEN   use name.duckdns.org instead of <ip>.sslip.io
@@ -49,6 +55,25 @@ read_control_secret() {
     sleep 2
   done
   return 1
+}
+
+# Optional metadata value (empty when not set). $1 = metadata key.
+read_meta() {
+  curl -fsS -H 'Metadata-Flavor: Google' --max-time 5 "${METADATA_BASE}/instance/attributes/$1" 2>/dev/null | tr -d '\r\n' || true
+}
+
+read_backup_settings() {
+  [ -n "${BACKUP_GITHUB_REPO:-}" ] || BACKUP_GITHUB_REPO=$(read_meta backup-repo)
+  [ -n "${BACKUP_GITHUB_TOKEN:-}" ] || BACKUP_GITHUB_TOKEN=$(read_meta backup-token)
+  [ -n "${BACKUP_PASSPHRASE:-}" ] || BACKUP_PASSPHRASE=$(read_meta backup-passphrase)
+  local v
+  for v in "${BACKUP_GITHUB_REPO:-}" "${BACKUP_GITHUB_TOKEN:-}" "${BACKUP_PASSPHRASE:-}"; do
+    if [[ "$v" =~ [\"\'\\\$\`[:space:]] ]]; then
+      echo "WARNING: a backup-* metadata value contains spaces or quotes; ignoring the backup settings."
+      BACKUP_GITHUB_REPO="" BACKUP_GITHUB_TOKEN="" BACKUP_PASSPHRASE=""
+      return 0
+    fi
+  done
 }
 
 validate_secret() {
@@ -137,6 +162,9 @@ CONTROL_SECRET=${CONTROL_SECRET}
 SESSION_KEY=${session_key}
 AI_BASE_URL=https://api.groq.com/openai/v1
 AI_MODEL=openai/gpt-oss-120b
+BACKUP_GITHUB_REPO=${BACKUP_GITHUB_REPO:-}
+BACKUP_GITHUB_TOKEN=${BACKUP_GITHUB_TOKEN:-}
+BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE:-}
 ENV
   umask 022
   chmod 600 "$APP_DIR/.env"
@@ -193,6 +221,7 @@ refresh_settings() {
 export DEBIAN_FRONTEND=noninteractive
 read_control_secret || true
 validate_secret
+read_backup_settings
 
 MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 ARCH=$(uname -m)

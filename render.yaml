@@ -1,0 +1,24 @@
+# One-tap free deploy on Render (no card): https://render.com/deploy?repo=https://github.com/Bobbykelvin11/beeper-autoreply
+services:
+  - type: web
+    name: socialbot
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/ping
+    autoDeploy: false
+    envVars:
+      - key: CONTROL_SECRET
+        sync: false
+      - key: BACKUP_GITHUB_REPO
+        sync: false
+      - key: BACKUP_GITHUB_TOKEN
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: AI_MODEL
+        value: openai/gpt-oss-120b

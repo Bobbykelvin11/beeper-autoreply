@@ -27,4 +27,13 @@ echo "beeper state via the whole stack: $state"
 echo "$state" | grep -q 'needs-login' || { echo "unexpected Beeper state"; exit 1; }
 unauth=$(curl -ks -o /dev/null -w '%{http_code}' https://localhost/api/vm/status)
 [ "$unauth" = 401 ] || { echo "unauthenticated proxy call should be 401, got $unauth"; exit 1; }
+# Phone-app API through Caddy (/bot/api -> worker)
+ping=$(curl -ks https://localhost/bot/api/ping)
+echo "phone api ping: $ping"
+echo "$ping" | grep -q '"ok":true' || { echo "phone API ping failed"; exit 1; }
+code=$(curl -ks -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer wrong-key-xxxxxxxx' https://localhost/bot/api/overview)
+[ "$code" = 401 ] || { echo "phone API wrong key should be 401, got $code"; exit 1; }
+ov=$(curl -ks -H 'Authorization: Bearer ci-access-key-123456' https://localhost/bot/api/overview)
+echo "phone api overview: $ov"
+echo "$ov" | grep -q '"memory":{' || { echo "phone API overview failed"; exit 1; }
 echo "SMOKE TEST OK"
