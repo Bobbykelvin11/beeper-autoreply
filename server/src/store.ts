@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaultSettings, mergeSettings } from './defaults.js'
-import type { ChatSettings, Draft, LogEntry, Settings } from './types.js'
+import { defaultBackupStatus, type BackupStatus } from './backup.js'
+import type { Activity, ChatSettings, Digest, Draft, Handoff, KeywordRule, LogEntry, Settings } from './types.js'
 
 export interface PersistedState {
   settings: Settings
@@ -10,15 +11,27 @@ export interface PersistedState {
   logs: LogEntry[]
   sends: Array<{ chatID: string; ts: number }>
   seen: string[]
+  rules: KeywordRule[]
+  handoffs: Handoff[]
+  activity: Activity[]
+  digests: Digest[]
+  /** chatID -> when the away message was last sent */
+  lastAway: Record<string, number>
+  backup: BackupStatus
 }
 
 export interface Secrets {
   beeperAccessToken?: string
+  /** fine-grained GitHub token (Contents read/write on the private backup repo only) */
+  githubBackupToken?: string
 }
 
 const MAX_LOGS = 500
 const MAX_SEEN = 2000
 const MAX_DRAFTS = 300
+const MAX_HANDOFFS = 300
+const MAX_DIGESTS = 60
+const ACTIVITY_DAYS = 8
 
 /** Small JSON-file store with atomic writes. Good enough for one user on one VM. */
 export class Store {
@@ -36,6 +49,12 @@ export class Store {
       logs: raw.logs ?? [],
       sends: raw.sends ?? [],
       seen: raw.seen ?? [],
+      rules: Array.isArray(raw.rules) ? raw.rules : [],
+      handoffs: Array.isArray(raw.handoffs) ? raw.handoffs : [],
+      activity: Array.isArray(raw.activity) ? raw.activity : [],
+      digests: Array.isArray(raw.digests) ? raw.digests : [],
+      lastAway: raw.lastAway && typeof raw.lastAway === 'object' ? raw.lastAway : {},
+      backup: { ...defaultBackupStatus(), ...(raw.backup ?? {}) },
     }
     this.secrets = readJSON<Secrets>(join(dir, 'secrets.json')) ?? {}
   }
@@ -46,6 +65,27 @@ export class Store {
     const line = `[${new Date().toISOString()}] ${level.toUpperCase()} ${msg}${chatID ? ` (${chatID})` : ''}`
     if (level === 'error') console.error(line)
     else console.log(line)
+    this.scheduleSave()
+  }
+
+  record(kind: Activity['kind'], chatID: string, ts = Date.now()): void {
+    this.state.activity.push({ ts, kind, chatID })
+    const cutoff = ts - ACTIVITY_DAYS * 86400_000
+    if (this.state.activity.length > 5000 || (this.state.activity[0]?.ts ?? ts) < cutoff) {
+      this.state.activity = this.state.activity.filter(a => a.ts >= cutoff).slice(-5000)
+    }
+    this.scheduleSave()
+  }
+
+  addHandoff(h: Handoff): void {
+    this.state.handoffs.push(h)
+    if (this.state.handoffs.length > MAX_HANDOFFS) this.state.handoffs.splice(0, this.state.handoffs.length - MAX_HANDOFFS)
+    this.scheduleSave()
+  }
+
+  addDigest(d: Digest): void {
+    this.state.digests.push(d)
+    if (this.state.digests.length > MAX_DIGESTS) this.state.digests.splice(0, this.state.digests.length - MAX_DIGESTS)
     this.scheduleSave()
   }
 
