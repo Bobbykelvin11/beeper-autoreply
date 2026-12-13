@@ -1,0 +1,104 @@
+name: phone apps
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - ".github/workflows/apps.yml"
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: iOS IPA
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apps/ios
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest stable Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          if [ -z "$X" ]; then X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true); fi
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+          swift --version
+
+      - name: Unit tests (server address, modes, rules, cookies, API client)
+        run: |
+          set +e
+          swift test > swift-test.log 2>&1
+          rc=$?
+          grep -E "error:|failed|Executed" swift-test.log | sort -u | head -80
+          tail -20 swift-test.log
+          exit $rc
+
+      - name: Generate AppIcon
+        run: |
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" install --quiet pillow
+          "$RUNNER_TEMP/icon-venv/bin/python" scripts/generate_icon.py
+
+      - name: Install XcodeGen
+        run: brew install xcodegen || brew upgrade xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Archive iOS (unsigned)
+        run: |
+          xcodebuild archive -project SocialBot.xcodeproj -scheme SocialBot \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/SocialBot.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > archive-ios.log 2>&1 || { echo "::group::errors"; grep -E "error:" archive-ios.log | sort -u | head -150; echo "::endgroup::"; tail -60 archive-ios.log; exit 1; }
+          grep -E "error:|warning:" archive-ios.log | grep -v "deprecated" | grep -E "SocialBot/|Shared/Core" | sort -u | head -60 || true
+          tail -5 archive-ios.log
+
+      - name: Verify bundle
+        run: |
+          set -e
+          APP=$(find "$RUNNER_TEMP/SocialBot.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          plutil -lint "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" | grep -qx com.bobbymedia.socialbot
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -qx 1.0.0
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist"
+          test -f "$APP/Assets.car" || { echo "Missing asset catalog"; exit 1; }
+          lipo -info "$APP/SocialBot"
+          ls -la "$APP"
+
+      - name: Package IPA
+        run: |
+          set -e
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          cd ipa
+          zip -qry ../../../SocialBot.ipa Payload
+          cd ..
+          ls -lh ../../SocialBot.ipa
+          shasum -a 256 ../../SocialBot.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SocialBot-ipa
+          path: SocialBot.ipa
+          if-no-files-found: error
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-build-logs
+          path: apps/ios/*.log
+          if-no-files-found: ignore
