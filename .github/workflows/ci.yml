@@ -2,7 +2,11 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['apps/**', '.github/workflows/apps.yml']
   pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   server:
     runs-on: ubuntu-latest
@@ -10,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
+        with: { node-version: 24, cache: npm, cache-dependency-path: server/package-lock.json }
       - run: npm ci
       - run: npm run lint
       - run: npm test
@@ -37,3 +41,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash setup/smoke-test.sh
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n render/entrypoint.sh && bash -n render/statesync.sh && shellcheck -S warning render/*.sh
+      - name: Build and run the single-container (Render) image
+        run: |
+          docker build -f render/Dockerfile -t socialbot-render .
+          docker run -d --name sb -p 10000:10000 -e PORT=10000 -e CONTROL_SECRET=ci-access-key-123456 socialbot-render
+          for _ in $(seq 1 40); do curl -fs http://localhost:10000/bot/api/ping && break; sleep 3; done
+          echo
+          curl -fs http://localhost:10000/bot/api/ping | grep -q SocialBot
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer wrong-key-xxxx' http://localhost:10000/bot/api/overview)
+          [ "$code" = 401 ] || { echo "expected 401, got $code"; exit 1; }
+          curl -fs -H 'Authorization: Bearer ci-access-key-123456' http://localhost:10000/bot/api/overview | tee /tmp/ov.json
+          grep -q '"memory":{' /tmp/ov.json
+          for _ in $(seq 1 20); do curl -fs -H 'Authorization: Bearer ci-access-key-123456' http://localhost:10000/bot/api/link/state && break; sleep 3; done
+          echo
+          docker logs sb | tail -30
+          docker stop -t 20 sb && docker logs sb | tail -5
