@@ -110,8 +110,12 @@ export class Beeper {
     return this.client.bridges.loginFlows.list(bridgeID)
   }
 
-  async loginStart(bridgeID: string, flowID?: string): Promise<unknown> {
-    return this.client.bridges.loginSessions.create(bridgeID, flowID ? { flowID } : {})
+  async loginStart(bridgeID: string, flowID?: string, reconnect: { accountID?: string; loginID?: string } = {}): Promise<unknown> {
+    return this.client.bridges.loginSessions.create(bridgeID, {
+      ...(flowID ? { flowID } : {}),
+      ...(reconnect.accountID ? { accountID: reconnect.accountID } : {}),
+      ...(reconnect.loginID ? { loginID: reconnect.loginID } : {}),
+    })
   }
 
   async loginGet(bridgeID: string, loginSessionID: string): Promise<unknown> {

@@ -26,8 +26,9 @@ export class LoginManager {
 
   constructor(private readonly beeper: Beeper) {}
 
-  async start(bridgeID: string, flowID?: string): Promise<unknown> {
-    const session = (await this.beeper.loginStart(bridgeID, flowID)) as SessionLike
+  /** Start a sign-in; pass accountID or loginID to re-link an account that needs reconnecting. */
+  async start(bridgeID: string, flowID?: string, reconnect: { accountID?: string; loginID?: string } = {}): Promise<unknown> {
+    const session = (await this.beeper.loginStart(bridgeID, flowID, reconnect)) as SessionLike
     return this.track(bridgeID, session)
   }
 

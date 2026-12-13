@@ -1,5 +1,8 @@
 import { createServer, type IncomingMessage as Req, type Server, type ServerResponse } from 'node:http'
 import { PROVIDER_PRESETS, chatCompletion } from './ai.js'
+import { awayStatus, sanitizeRules } from './automation.js'
+import type { BackupManager } from './backupjob.js'
+import type { FactKind, FactScope, MemoryStore } from './memory.js'
 import type { Beeper } from './beeper.js'
 import { mergeSettings } from './defaults.js'
 import { errMsg, type Engine } from './engine.js'
@@ -8,7 +11,7 @@ import { buildPrompt, cleanReply } from './policy.js'
 import { safeEqual } from './rendezvous.js'
 import type { Store } from './store.js'
 
-export const VERSION = '1.0.0'
+export const VERSION = '2.0.0'
 
 export interface ApiDeps {
   store: Store
@@ -17,6 +20,8 @@ export interface ApiDeps {
   secret: string
   status: () => Record<string, unknown>
   onSignedIn: (token: string) => void
+  memory?: MemoryStore
+  backup?: BackupManager
 }
 
 type Handler = (ctx: { req: Req; body: Record<string, unknown>; params: string[]; url: URL }) => Promise<unknown> | unknown
@@ -56,6 +61,122 @@ export function createApi(deps: ApiDeps): Server {
     store.scheduleSave()
     return { settings: publicSettings(store) }
   })
+
+  route('GET', '/api/overview', () => {
+    const s = store.state
+    return {
+      status: deps.status(),
+      away: awayStatus(s.settings.away, new Date()),
+      pendingDrafts: s.drafts.filter(d => d.status === 'pending').length,
+      openHandoffs: s.handoffs.filter(h => !h.resolved).length,
+      chatsOn: Object.values(s.chats).filter(c => c.allowed).length,
+      chatsAuto: Object.values(s.chats).filter(c => c.allowed && (c.mode === 'auto' || (c.mode === 'default' && s.settings.defaultMode === 'auto'))).length,
+      rules: s.rules.length,
+      lastDigest: s.digests.at(-1) ?? null,
+      memory: deps.memory ? deps.memory.stats() : null,
+      backup: deps.backup ? deps.backup.status() : null,
+    }
+  })
+
+  route('POST', '/api/away', ({ body }) => {
+    const status = body.status
+    if (status !== 'off' && status !== 'away' && status !== 'busy') throw new HttpError(400, 'status must be off, away or busy')
+    store.state.settings.away.status = status
+    store.log('info', `Away mode: ${status}`)
+    store.scheduleSave()
+    return { away: awayStatus(store.state.settings.away, new Date()), settings: publicSettings(store) }
+  })
+
+  // ---- automation rules, handoffs, digests ----------------------------------------
+  route('GET', '/api/rules', () => ({ rules: store.state.rules }))
+  route('PUT', '/api/rules', ({ body }) => {
+    try {
+      store.state.rules = sanitizeRules(body.rules)
+    } catch (err) {
+      throw new HttpError(400, errMsg(err))
+    }
+    store.log('info', `Keyword rules updated (${store.state.rules.length})`)
+    store.scheduleSave()
+    return { rules: store.state.rules }
+  })
+  route('GET', '/api/handoffs', ({ url }) => {
+    const all = url.searchParams.get('all') === '1'
+    return { handoffs: store.state.handoffs.filter(h => all || !h.resolved).slice().reverse().slice(0, 100) }
+  })
+  route('POST', '/api/handoffs/:id/resolve', ({ params }) => ({ handoff: engine.resolveHandoff(decodeURIComponent(params[0]!)) }))
+  route('GET', '/api/digests', () => ({ digests: store.state.digests.slice().reverse().slice(0, 30) }))
+  route('POST', '/api/digests/run', async () => ({ digest: await engine.runDigest(true) }))
+
+  // ---- the bot's own memory --------------------------------------------------------
+  const mem = (): MemoryStore => {
+    if (!deps.memory) throw new HttpError(503, 'Memory is not available on this server')
+    return deps.memory
+  }
+  const factID = (p: string) => {
+    const id = Number(p)
+    if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Bad id')
+    return id
+  }
+  route('GET', '/api/memory', () => ({ stats: mem().stats(), owner: mem().listFacts({ scope: 'owner' }), contacts: mem().listContacts(), summaries: mem().listSummaries(undefined, 10) }))
+  route('GET', '/api/memory/facts', ({ url }) => {
+    const scope = url.searchParams.get('scope')
+    return {
+      facts: mem().listFacts({
+        scope: scope === 'owner' || scope === 'contact' ? (scope as FactScope) : undefined,
+        chatID: url.searchParams.get('chatID') ?? undefined,
+        q: url.searchParams.get('q') ?? undefined,
+        limit: Number(url.searchParams.get('limit') ?? 200) || 200,
+      }),
+    }
+  })
+  route('POST', '/api/memory/facts', ({ body }) => {
+    try {
+      return { fact: mem().addFact({ scope: body.scope === 'contact' ? 'contact' : 'owner', chatID: typeof body.chatID === 'string' ? body.chatID : undefined, kind: body.kind as FactKind, text: String(body.text ?? ''), pinned: body.pinned === true, source: 'user' }) }
+    } catch (err) {
+      throw new HttpError(400, errMsg(err))
+    }
+  })
+  route('PUT', '/api/memory/facts/:id', ({ params, body }) => ({
+    fact: mem().updateFact(factID(params[0]!), {
+      text: typeof body.text === 'string' ? body.text : undefined,
+      pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
+      done: typeof body.done === 'boolean' ? body.done : undefined,
+      kind: body.kind as FactKind | undefined,
+    }),
+  }))
+  route('DELETE', '/api/memory/facts/:id', ({ params }) => ({ deleted: mem().deleteFact(factID(params[0]!)) }))
+  route('GET', '/api/memory/contacts/:id', ({ params }) => {
+    const chatID = decodeURIComponent(params[0]!)
+    return { contact: mem().getContact(chatID) ?? null, facts: mem().listFacts({ scope: 'contact', chatID }), summaries: mem().listSummaries(chatID, 10), recent: mem().recentTurns(chatID, 20) }
+  })
+  route('PUT', '/api/memory/contacts/:id', ({ params, body }) => ({ contact: mem().setAbout(decodeURIComponent(params[0]!), String(body.about ?? '')) }))
+  route('DELETE', '/api/memory/contacts/:id', ({ params }) => {
+    mem().deleteContact(decodeURIComponent(params[0]!))
+    return { ok: true }
+  })
+  route('POST', '/api/memory/contacts/:id/summarize', async ({ params }) => {
+    const chatID = decodeURIComponent(params[0]!)
+    const ok = await engine.learnNow(chatID, true)
+    return { ok, summaries: mem().listSummaries(chatID, 5), facts: mem().listFacts({ scope: 'contact', chatID }) }
+  })
+  route('DELETE', '/api/memory/summaries/:id', ({ params }) => ({ deleted: mem().deleteSummary(factID(params[0]!)) }))
+
+  // ---- encrypted off-server backup (private GitHub repo) ---------------------------
+  const bk = (): BackupManager => {
+    if (!deps.backup) throw new HttpError(503, 'Backups are not available on this server')
+    return deps.backup
+  }
+  route('GET', '/api/backup', () => ({ backup: bk().status() }))
+  route('PUT', '/api/backup', ({ body }) => {
+    try {
+      return { backup: bk().configure(body) }
+    } catch (err) {
+      throw new HttpError(400, errMsg(err))
+    }
+  })
+  route('POST', '/api/backup/check', async () => ({ repo: await bk().check() }))
+  route('POST', '/api/backup/run', async () => ({ backup: await bk().runBackup() }))
+  route('POST', '/api/backup/restore', async () => ({ result: await bk().restore() }))
 
   route('GET', '/api/chats', async ({ url }) => {
     if (url.searchParams.get('refresh') === '1' && beeper.hasToken) await engine.refreshChats()
@@ -118,7 +239,12 @@ export function createApi(deps: ApiDeps): Server {
   route('GET', '/api/accounts', async () => ({ accounts: await beeper.accounts() }))
   route('GET', '/api/bridges', async () => ({ bridges: await beeper.bridges() }))
   route('GET', '/api/bridges/:id/flows', async ({ params }) => ({ flows: await beeper.loginFlows(decodeURIComponent(params[0]!)) }))
-  route('POST', '/api/bridges/:id/login', async ({ params, body }) => ({ session: await logins.start(decodeURIComponent(params[0]!), typeof body.flowID === 'string' ? body.flowID : undefined) }))
+  route('POST', '/api/bridges/:id/login', async ({ params, body }) => ({
+    session: await logins.start(decodeURIComponent(params[0]!), typeof body.flowID === 'string' ? body.flowID : undefined, {
+      accountID: typeof body.accountID === 'string' && body.accountID ? body.accountID : undefined,
+      loginID: typeof body.loginID === 'string' && body.loginID ? body.loginID : undefined,
+    }),
+  }))
   route('GET', '/api/bridges/:id/login/:sid', async ({ params }) => ({ session: await logins.get(decodeURIComponent(params[0]!), decodeURIComponent(params[1]!)) }))
   route('POST', '/api/bridges/:id/login/:sid/steps/:step', async ({ params, body }) => {
     const type = String(body.type ?? 'user_input') as 'user_input' | 'cookies' | 'display_and_wait'
@@ -129,9 +255,16 @@ export function createApi(deps: ApiDeps): Server {
 
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
+    // Single-container hosts (Render) have no Caddy in front: accept the phone-app prefix /bot/api/... too.
+    if (url.pathname.startsWith('/bot/api/')) url.pathname = url.pathname.slice(4)
+    if (url.pathname === '/' || url.pathname === '/bot' || url.pathname === '/bot/') {
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+      return res.end('SocialBot server is running. Open the SocialBot app and paste this address plus your access key.')
+    }
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    if (url.pathname === '/api/ping') return send(res, 200, { ok: true, app: 'beeper-autoreply', version: VERSION })
+    if (url.pathname === '/api/ping') return send(res, 200, { ok: true, app: 'beeper-autoreply', name: 'SocialBot', version: VERSION })
 
     const ip = String(req.headers['cf-connecting-ip'] ?? req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '')
     const f = failures.get(ip)
