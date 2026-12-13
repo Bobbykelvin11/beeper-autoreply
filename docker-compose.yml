@@ -1,4 +1,4 @@
-# Everything on one machine: HTTPS front door (Caddy) -> control page (web) -> worker API.
+# Everything on one machine: HTTPS front door (Caddy) -> control page (web) and phone-app API (/bot/api) -> worker API.
 # The worker and Ollama share Beeper Server's network namespace, so they talk over 127.0.0.1 and
 # nothing but Caddy (80/443) is reachable from the internet.
 services:
@@ -51,7 +51,12 @@ services:
       AI_BASE_URL: ${AI_BASE_URL:-https://api.groq.com/openai/v1}
       AI_MODEL: ${AI_MODEL:-openai/gpt-oss-120b}
       AI_API_KEY: ${AI_API_KEY:-}
+      # Optional encrypted memory backup to your private GitHub repo (also settable in the app).
+      BACKUP_GITHUB_REPO: ${BACKUP_GITHUB_REPO:-}
+      BACKUP_GITHUB_TOKEN: ${BACKUP_GITHUB_TOKEN:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
     volumes:
+      # state.json + memory.db (the bot's own memory) live here
       - worker_data:/data
 
   # Optional free local AI. Enabled with COMPOSE_PROFILES=ollama in .env.

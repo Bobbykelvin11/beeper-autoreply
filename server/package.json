@@ -1,13 +1,13 @@
 {
   "name": "beeper-autoreply-server",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "AI auto-reply worker for Beeper Server (approve-before-send or fully automatic).",
   "license": "MIT",
   "type": "module",
   "main": "dist/src/index.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
