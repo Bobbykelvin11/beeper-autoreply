@@ -1,4 +1,6 @@
-# Set up Beeper Auto-Reply from your iPhone (Google Cloud Always Free e2-micro)
+# Set up SocialBot (Beeper Auto-Reply) from your iPhone (Google Cloud Always Free e2-micro)
+
+**No card?** Google Cloud asks for a card to verify you. If you can't or don't want to use one, use the free **Render** path instead: [README-render-phone.md](README-render-phone.md).
 
 This is the **recommended** path. You need: an iPhone with Safari, a credit or debit card for Google's identity check (the Always Free e2-micro itself costs nothing if you stay in the free limits), and about an hour. No laptop.
 
@@ -85,6 +87,10 @@ Chats from apps you set up *on your iPhone's Beeper app* won't appear here. Conn
 ## Good to know
 
 - **Account risk:** WhatsApp, Instagram and Messenger ban automated messaging. Keep auto mode to a few trusted chats, with delays and rate limits on. Approve mode is the safest.
+- **WhatsApp:** its FAQ says unofficial apps and bots break its Terms of Service and can get the account banned temporarily or permanently.
+- **Facebook Messenger:** it links through Beeper's Meta bridge. If the web sign-in doesn't finish (it can need third-party cookies), try the username/password ("Messenger Lite") method. Meta may show a security checkpoint. Use an authenticator app for 2FA.
+- **Phone apps:** the SocialBot iPhone and Android apps also work with this server. On the Connect screen, paste the VM's IP (for example \`34.23.10.20\`) or \`https://<ip-with-dashes>.sslip.io\`, plus your access key.
+- **Cloud memory backup (optional):** add the custom metadata keys \`backup-repo\` (your private GitHub repo, e.g. \`you/socialbot-memory\`), \`backup-token\` (a fine-grained token with Contents read/write on that repo) and optionally \`backup-passphrase\`. The memory is then backed up encrypted, and a rebuilt VM restores it by itself.
 - **Weekly updates:** the VM updates itself from this repo every week.
 - **This VM is tight on memory** (1 GB plus a 2 GB swap file). The first install is slow, and the machine may feel sluggish. Leave it running; don't add a second VM.
 - **Don't want sslip.io?** If a certificate error appears (the shared sslip.io name can hit certificate limits), create a free name at **duckdns.org**, then set these in the VM's custom metadata (or recreate the VM) and reboot, or SSH in and export them before rerunning the script:

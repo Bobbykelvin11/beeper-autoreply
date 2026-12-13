@@ -1,4 +1,4 @@
-# Beeper Auto-Reply
+# SocialBot (Beeper Auto-Reply)
 
 An AI bot that keeps your conversations going and replies to your messages on WhatsApp, Telegram and the other apps Beeper connects. It runs 24/7 on a free cloud server, and you control it from your iPhone with a web page you add to your Home Screen.
 
@@ -26,6 +26,25 @@ An AI bot that keeps your conversations going and replies to your messages on Wh
 | [`setup/`](setup) | **Recommended:** [`gcp-bootstrap.sh`](setup/gcp-bootstrap.sh) + [`README-gcp-phone.md`](setup/README-gcp-phone.md) for a Google Cloud Always Free e2-micro, from an iPhone. Oracle scripts are still in this folder ([`oracle-bootstrap.sh`](setup/oracle-bootstrap.sh), [`README-phone.md`](setup/README-phone.md)). |
 | root | `docker-compose.yml` and `Caddyfile`: the whole stack (Caddy, web, Beeper Server, worker, optional Ollama). |
 
+## SocialBot 2.0: phone apps, free no-card server, automations and cloud memory
+
+SocialBot is the personal social media bot built on this repo. Version 2.0 adds:
+
+- **Phone control apps:** an iPhone app (\`apps/ios\`, unsigned IPA, iOS 16+) and an Android app (\`apps/android\`, APK). Both are built by the **phone apps** workflow (\`.github/workflows/apps.yml\`). The first screen asks for the server address and access key. Then there are tabs for Home (on/off, away), Inbox (approvals and messages that need you), Chats (Off / Ask first / Auto, VIP, blocked), Accounts (Beeper sign-in, link and re-link networks) and More (automations, memory, backup, AI, notifications).
+- **Networks through Beeper:** WhatsApp, Facebook Messenger, Instagram, Telegram, Signal and others. Beeper's free plan allows one account per network.
+- **Automations:** away/busy mode with a schedule, keyword replies, VIP / blocked tags, a daily digest, and a human handoff for money, emergencies, security codes and legal messages.
+- **Language:** it understands Nigerian English and Pidgin, and replies in clean English unless the other person writes in Pidgin.
+- **Cloud memory:** facts about you, facts about each contact, promises and conversation summaries, stored in SQLite on the server and editable in the apps. An encrypted copy is backed up to a private GitHub repo.
+- **Two servers:**
+  - **No card:** Render free web service. See [\`setup/README-render-phone.md\`](setup/README-render-phone.md).
+  - **Google Cloud** (needs a card for verification): see [\`setup/README-gcp-phone.md\`](setup/README-gcp-phone.md).
+
+The web control page still works on the Google Cloud setup.
+
+### Phone app API
+
+The apps call \`https://<server>/bot/api/...\` with \`Authorization: Bearer <CONTROL_SECRET>\`. On Google Cloud, Caddy strips \`/bot\`; on Render the worker strips it itself. Besides the routes listed at the bottom, 2.0 adds \`/api/overview\`, \`/api/away\`, \`/api/rules\`, \`/api/handoffs\`, \`/api/digests\`, \`/api/memory/...\` and \`/api/backup/...\`.
+
 ## How it works
 
 1. **Beeper Server** is Beeper's official headless app (downloaded by `server/Dockerfile.beeper`). It runs on the VM, so WhatsApp and Telegram connect to it directly as an *on-device* connection. Chats you set up as on-device on your iPhone are **not** visible to the server, so connect the networks again on the server from the Link tab.
@@ -51,7 +70,11 @@ API keys are typed into the control page's Settings and stored only on your VM. 
 
 ## Safety and account-ban risk
 
-WhatsApp bans "auto-messaging" and bulk messaging, and Meta (Instagram/Messenger) bans automated access. Beeper says heavy sending can get accounts suspended by the networks. This bot is for **personal, low-volume** use. To lower the risk:
+WhatsApp bans "auto-messaging" and bulk messaging, and Meta (Instagram/Messenger) bans automated access. Beeper says heavy sending can get accounts suspended by the networks. This bot is for **personal, low-volume** use.
+
+- **WhatsApp:** WhatsApp's FAQ says linking to unofficial apps or bots breaks its Terms of Service and can get the account banned temporarily or permanently. Use an account you can afford to lose.
+- **Facebook Messenger:** it connects through Beeper's Meta bridge. The web sign-in uses Facebook cookies and can fail when third-party cookies are blocked; the username/password ("Messenger Lite") method is the fallback. Meta may ask for a security checkpoint. Use an authenticator app for 2FA.
+- **Instagram:** Meta may ask you to confirm it was you. To lower the risk:
 
 - nothing is allowed until you allow it chat by chat;
 - the default mode is approve-before-send;
